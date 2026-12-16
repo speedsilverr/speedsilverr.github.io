@@ -1,7 +1,7 @@
 /* Life village: keeps the site's files on the device, so the app opens without a connection.
    What is kept is the lock screen and the village in its encrypted form (app.enc). The save is never cached here;
    the village keeps its own copy of that, encrypted under the password. */
-const VERSION = '6004732e41b7';
+const VERSION = '1cfcefb0cd4c';
 const CACHE = 'village-' + VERSION;
 const SHELL = ['./', 'loader.js', 'lock.css', 'app.enc', 'manifest.webmanifest', 'icons/icon-192.png'];
 const VENDOR = ['https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'];
