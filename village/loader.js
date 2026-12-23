@@ -8,6 +8,9 @@
   var SITE = {"owner":"speedsilverr","repo":"life-village","branch":"main","api":"https://api.github.com"};
   var VAULT = 'aetherhold:vault', CACHE = 'aetherhold:hubcache', ROUNDS = 600000, KEY_PATH = 'data/site.key';
   var me = { token: null, key: null, siteKey: null, booted: false, renewed: null };
+  /* The site has two pages behind this one lock: the village (index.html, app.enc) and the plots (plots.html, plots.enc).
+     The page says which it is with data-app on <html>. */
+  var BUNDLE = document.documentElement.getAttribute('data-app') === 'plots' ? 'plots.enc' : 'app.enc';
 
   function $(s) { return document.querySelector(s); }
   function add(e, c) { if (c == null || c === false) return; if (Array.isArray(c)) c.forEach(function (x) { add(e, x); }); else e.appendChild(c.nodeType ? c : document.createTextNode(String(c))); }
@@ -47,6 +50,14 @@
       };
     });
   }
+  /* Going from one page of the site to the other must not ask for the password again. The page being left puts the key
+     down under 'hop' (in the same form as "stay unlocked": usable, not readable); the page arriving picks it up at once
+     and deletes it. One left lying for more than 20 seconds is ignored. */
+  function hop() { return keyStore('readwrite', function (s) { return s.put({ key: me.key, at: Date.now() }, 'hop'); }).then(null, function () { }); }
+  function takeHop() {
+    return keyStore('readwrite', function (s) { var g = s.get('hop'); s.delete('hop'); return g; })
+      .then(function (o) { return o && o.key && Date.now() - o.at < 20000 ? o.key : null; }, function () { return null; });
+  }
   function remember(on) { return keyStore('readwrite', function (s) { return on ? s.put(me.key, 'k') : s.delete('k'); }).then(null, function () { }); }
   function readVault() { try { var v = JSON.parse(localStorage.getItem(VAULT) || 'null'); return v && v.v === 1 && v.salt && v.box ? v : null; } catch (e) { return null; } }
   function writeVault(box, salt) {   // the token and the site key, sealed; the salt only changes when the password does
@@ -71,7 +82,7 @@
     }).then(function (o) { var k = text8(unb64(o.content)).trim(), n = 0; try { n = unb64(k).length; } catch (e) { /* not a key */ } if (n !== 32) throw trouble(200, 'nokey'); return k; });
   }
   function openBundle(siteKey) {   // app.enc is 12 bytes of nonce, then the village, encrypted
-    return fetch('app.enc', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw trouble(r.status, 'unavailable'); return r.arrayBuffer(); }, function () { throw trouble(0, 'unavailable'); }).then(function (buf) {
+    return fetch(BUNDLE, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw trouble(r.status, 'unavailable'); return r.arrayBuffer(); }, function () { throw trouble(0, 'unavailable'); }).then(function (buf) {
       var all = new Uint8Array(buf);
       return Promise.resolve().then(function () { return crypto.subtle.importKey('raw', unb64(siteKey), 'AES-GCM', false, ['decrypt']); })
         .then(function (k) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.subarray(0, 12) }, k, all.subarray(12)); })
@@ -99,10 +110,11 @@
       session: {
         token: me.token, key: me.key,
         renew: function (note) { return new Promise(function (res) { me.renewed = res; lockScreen('token', note); }); },   // the village asks for this when GitHub turns the token away
-        lock: function () { var go = function () { location.reload(); }; remember(false).then(go, go); }
+        lock: function () { var go = function () { location.reload(); }; remember(false).then(go, go); },
+        go: function (url) { var leave = function () { location.href = url; }; hop().then(leave, leave); }   // to the site's other page, still unlocked
       }
     };
-    return run(b.scene).then(function () { return run(b.app); });
+    return (b.scene ? run(b.scene) : Promise.resolve()).then(function () { return run(b.app); });
   }
   function enter() {   // token and site key in hand
     return openBundle(me.siteKey).then(null, function (e) {
@@ -213,7 +225,7 @@
     if (!window.crypto || !crypto.subtle || !window.TextEncoder || !window.indexedDB) { lockScreen('nope'); return; }
     var vault = readVault();
     if (!vault) { lockScreen('setup'); return; }
-    keyStore('readonly', function (s) { return s.get('k'); }).then(function (key) {
+    takeHop().then(function (hk) { return hk || keyStore('readonly', function (s) { return s.get('k'); }); }).then(function (key) {
       if (!key) { lockScreen('unlock'); return null; }
       return unseal(key, vault).then(function (o) { me.key = key; me.token = o.token; me.siteKey = o.siteKey; }, function () { throw trouble(0, 'key'); }).then(enter);
     }).then(null, function (e) { if (e && e.code === 'key') { me.key = me.token = null; lockScreen('unlock'); } else stuck(e); });
